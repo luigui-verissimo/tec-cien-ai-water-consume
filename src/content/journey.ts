@@ -110,8 +110,6 @@ export const INFRASTRUCTURE_NOTES = {
   title: 'Do silício aos corredores de racks.',
   lead: 'Para operar continuamente, milhares de servidores são organizados em corredores refrigerados com distribuição de energia e controle térmico.',
   body: 'Modelos de IA exigem alta densidade de processamento em racks conectados, concentrando carga elétrica e térmica em salas dedicadas.',
-  rackLabel: 'Inspeção espacial · Rack de servidores',
-  rackCaption: 'Arquitetura física que sustenta o processamento em escala.',
 } as const
 
 export const SUSTAINABILITY_PILLARS = [

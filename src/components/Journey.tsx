@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState } from 'react'
 import {
   AI_FINAL_RESPONSE,
   HEAT_PATH,
@@ -8,41 +8,9 @@ import {
   SUSTAINABILITY_PILLARS,
   type JourneyStep,
 } from '../content/journey'
+import { useGuidedVideoStages } from '../hooks/useGuidedVideoStages'
 import { useSectionReveal } from '../hooks/useScrollNarrative'
-import { shouldLoad3DRack } from '../scene/detectWebGL'
 import CinematicVideo from './CinematicVideo'
-
-const Rack3DCanvas = lazy(() => import('./Rack3DCanvas'))
-
-function RackFallback() {
-  return (
-    <div className="rack-scene" aria-hidden="true">
-      <div className="rack"><i /><i /><i /><i /><i /></div>
-      <div className="rack"><i /><i /><i /><i /><i /></div>
-      <div className="rack"><i /><i /><i /><i /><i /></div>
-      <span className="rack-caption">Processamento → calor → refrigeração</span>
-    </div>
-  )
-}
-
-class SceneErrorBoundary extends Component<
-  { fallback: ReactNode; onError: () => void; children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false }
-
-  static getDerivedStateFromError() {
-    return { hasError: true }
-  }
-
-  componentDidCatch() {
-    this.props.onError()
-  }
-
-  render() {
-    return this.state.hasError ? this.props.fallback : this.props.children
-  }
-}
 
 function getStep(id: JourneyStep['id']): JourneyStep {
   return JOURNEY_STEPS.find(step => step.id === id) ?? JOURNEY_STEPS[0]
@@ -55,10 +23,7 @@ export default function Journey() {
   const waterStep = getStep('water-footprint')
   const impactStep = getStep('ai-response')
 
-  const step = processingStep
   const [heatIndex, setHeatIndex] = useState(0)
-  const [use3D, setUse3D] = useState(() => step.id === 'computation' && shouldLoad3DRack())
-  const handleFallback = useCallback(() => setUse3D(false), [])
 
   const sec1Ref = useRef<HTMLElement>(null)
   const sec2Ref = useRef<HTMLElement>(null)
@@ -74,92 +39,107 @@ export default function Journey() {
   const sec5 = useSectionReveal(sec5Ref)
   const sec6 = useSectionReveal(sec6Ref)
 
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const onChange = () => {
-      if (preference.matches) setUse3D(false)
-    }
-    preference.addEventListener('change', onChange)
-    return () => preference.removeEventListener('change', onChange)
-  }, [])
+  const guided = useGuidedVideoStages()
+  const attachGuided1 = guided.setSectionRef('computation')
+  const attachGuided2 = guided.setSectionRef('infrastructure')
+  const attachGuided4 = guided.setSectionRef('cooling')
 
-  const video1Scale = 1.05 - sec1.depth * 0.05
-  const video2Scale = 1.04 - sec2.depth * 0.04
-  const video3Scale = 1.04 - sec4.depth * 0.04
+  const stage1 = guided.getStageState('computation')
+  const stage2 = guided.getStageState('infrastructure')
+  const stage4 = guided.getStageState('cooling')
+
+  const video1Scale = 1.04 - sec1.depth * 0.04
+  const video2Scale = 1.03 - sec2.depth * 0.03
+  const video3Scale = 1.03 - sec4.depth * 0.03
 
   return (
     <div className="story-stream">
-      {/* 01 — THE PROCESSING */}
+      {/* 01 — THE PROCESSING (GUIDED STAGE 1) */}
       <section
         id="processamento"
-        ref={sec1Ref}
-        className={`chapter chapter-processing ${sec1.hasEntered ? 'is-revealed' : ''}`}
+        ref={el => {
+          sec1Ref.current = el
+          attachGuided1(el)
+        }}
+        className={`chapter chapter-processing guided-chapter ${sec1.hasEntered ? 'is-revealed' : ''} ${stage1.isLocked ? 'is-guided-locked' : ''} ${stage1.isCompleted ? 'is-guided-completed' : ''}`}
+        data-guided-state={stage1.isLocked ? 'locked' : stage1.isCompleted ? 'completed' : 'ready'}
         aria-labelledby="chapter-01-title"
       >
-        <div className="chapter-stage-full">
-          <CinematicVideo
-            src="/media/chip-to-rack.mp4"
-            variant="chip-to-rack"
-            ariaLabel="Visualização do processamento de IA indo do chip ao rack físico"
-            caption="Video 01 · Do chip ao rack — o processamento digital exige hardware físico contínuo."
-            className="stage-video-hero"
-            scrollScale={video1Scale}
-          />
-          <div className="chapter-overlay-copy">
-            <p className="chapter-index">01 · O Processamento</p>
-            <h2 id="chapter-01-title">{processingStep.title}</h2>
-            <p className="chapter-lead">{processingStep.lead}</p>
-            <p className="chapter-body">{processingStep.body}</p>
+        <div className="guided-stage-sticky">
+          <div className="chapter-stage-full">
+            <div className="stage-hero-visual">
+              <CinematicVideo
+                src="/assets/aistudio/chip-to-rack_052ce9ca.mp4"
+                variant="chip-to-rack"
+                ariaLabel="Visualização do processamento de IA indo do chip ao rack físico"
+                caption="Do chip ao rack — o processamento digital exige hardware físico contínuo."
+                className="stage-video-hero"
+                scrollScale={video1Scale}
+                objectPosition="center 42%"
+                shouldPlay={stage1.shouldPlay}
+                isLocked={stage1.isLocked}
+                isCompleted={stage1.isCompleted}
+                onVideoEnded={() => guided.completeStage('computation')}
+                onSkip={() => guided.completeStage('computation')}
+                onReplay={() => guided.replayStage('computation')}
+                onVideoError={() => guided.markVideoFailed('computation')}
+              />
+              <div className="chapter-overlay-copy">
+                <p className="chapter-index">01 · O Processamento</p>
+                <h2 id="chapter-01-title">{processingStep.title}</h2>
+                <p className="chapter-lead-compact">
+                  Modelos de IA operam em data centers com servidores físicos dedicados.
+                </p>
+              </div>
+            </div>
+
+            <div className="stage-secondary-copy" aria-label="Explicação complementar sobre processamento">
+              <p>{processingStep.lead}</p>
+              <p>{processingStep.body}</p>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* 02 — THE INFRASTRUCTURE */}
+      {/* 02 — THE INFRASTRUCTURE (GUIDED STAGE 2) */}
       <section
         id="infraestrutura"
-        ref={sec2Ref}
-        className={`chapter chapter-infrastructure ${sec2.hasEntered ? 'is-revealed' : ''}`}
+        ref={el => {
+          sec2Ref.current = el
+          attachGuided2(el)
+        }}
+        className={`chapter chapter-infrastructure guided-chapter ${sec2.hasEntered ? 'is-revealed' : ''} ${stage2.isLocked ? 'is-guided-locked' : ''} ${stage2.isCompleted ? 'is-guided-completed' : ''}`}
+        data-guided-state={stage2.isLocked ? 'locked' : stage2.isCompleted ? 'completed' : 'ready'}
         aria-labelledby="chapter-02-title"
       >
-        <div className="chapter-split-asymmetric">
-          <div className="infra-corridor-pane">
-            <CinematicVideo
-              src="/media/datacenter-corridor.mp4"
-              variant="datacenter-corridor"
-              ariaLabel="Corredor de servidores em um data center"
-              caption="Video 02 · Corredor de data center — escala física de racks e distribuição elétrica."
-              className="stage-video-tall"
-              scrollScale={video2Scale}
-            />
-          </div>
-
-          <div className="infra-rack-pane">
-            <div className="chapter-copy-block">
-              <p className="chapter-index">{INFRASTRUCTURE_NOTES.eyebrow}</p>
-              <h2 id="chapter-02-title">{INFRASTRUCTURE_NOTES.title}</h2>
-              <p className="chapter-lead">{INFRASTRUCTURE_NOTES.lead}</p>
-              <p className="chapter-body">{INFRASTRUCTURE_NOTES.body}</p>
+        <div className="guided-stage-sticky">
+          <div className="chapter-split-asymmetric">
+            <div className="infra-corridor-pane">
+              <CinematicVideo
+                src="/assets/aistudio/datacenter-corridor_be9f4b54.mp4"
+                variant="datacenter-corridor"
+                ariaLabel="Corredor de servidores em um data center"
+                caption="Corredor de data center — escala física de racks e distribuição elétrica."
+                className="stage-video-corridor"
+                scrollScale={video2Scale}
+                objectPosition="center 46%"
+                shouldPlay={stage2.shouldPlay}
+                isLocked={stage2.isLocked}
+                isCompleted={stage2.isCompleted}
+                onVideoEnded={() => guided.completeStage('infrastructure')}
+                onSkip={() => guided.completeStage('infrastructure')}
+                onReplay={() => guided.replayStage('infrastructure')}
+                onVideoError={() => guided.markVideoFailed('infrastructure')}
+              />
             </div>
 
-            <div className="rack-inspection-block" aria-label={INFRASTRUCTURE_NOTES.rackLabel}>
-              <div className="rack-inspection-meta">
-                <span>{INFRASTRUCTURE_NOTES.rackLabel}</span>
+            <div className="infra-copy-pane">
+              <div className="chapter-copy-block">
+                <p className="chapter-index">{INFRASTRUCTURE_NOTES.eyebrow}</p>
+                <h2 id="chapter-02-title">{INFRASTRUCTURE_NOTES.title}</h2>
+                <p className="chapter-lead">{INFRASTRUCTURE_NOTES.lead}</p>
               </div>
-              {sec2.hasEntered ? (
-                use3D ? (
-                  <SceneErrorBoundary fallback={<RackFallback />} onError={handleFallback}>
-                    <Suspense fallback={<RackFallback />}>
-                      <Rack3DCanvas onFallback={handleFallback} />
-                    </Suspense>
-                  </SceneErrorBoundary>
-                ) : (
-                  <RackFallback />
-                )
-              ) : (
-                <RackFallback />
-              )}
-              <p className="rack-inspection-note">{INFRASTRUCTURE_NOTES.rackCaption}</p>
+              <p className="chapter-body chapter-secondary-detail">{INFRASTRUCTURE_NOTES.body}</p>
             </div>
           </div>
         </div>
@@ -206,54 +186,68 @@ export default function Journey() {
         </div>
       </section>
 
-      {/* 04 — COOLING SYSTEMS */}
+      {/* 04 — COOLING SYSTEMS (GUIDED STAGE 3) */}
       <section
         id="refrigeracao"
-        ref={sec4Ref}
-        className={`chapter chapter-cooling ${sec4.hasEntered ? 'is-revealed' : ''}`}
+        ref={el => {
+          sec4Ref.current = el
+          attachGuided4(el)
+        }}
+        className={`chapter chapter-cooling guided-chapter ${sec4.hasEntered ? 'is-revealed' : ''} ${stage4.isLocked ? 'is-guided-locked' : ''} ${stage4.isCompleted ? 'is-guided-completed' : ''}`}
+        data-guided-state={stage4.isLocked ? 'locked' : stage4.isCompleted ? 'completed' : 'ready'}
         aria-labelledby="chapter-04-title"
       >
-        <div className="chapter-split-cooling">
-          <div className="cooling-control-pane">
-            <div className="chapter-copy-block">
-              <p className="chapter-index">04 · Sistemas de Refrigeração</p>
-              <h2 id="chapter-04-title">{coolingStep.title}</h2>
-              <p className="chapter-lead">{coolingStep.lead}</p>
-              <p className="chapter-body">{coolingStep.body}</p>
-            </div>
-
-            <div className="heat-explorer" aria-label="Explore as etapas de retirada de calor">
-              <p className="visual-label">Etapas térmicas · Exemplo com torre</p>
-              <div className="heat-options" role="group" aria-label="Etapas da retirada de calor">
-                {HEAT_PATH.map((stage, index) => (
-                  <button
-                    key={stage.label}
-                    type="button"
-                    className={index === heatIndex ? 'heat-option is-active' : 'heat-option'}
-                    aria-pressed={index === heatIndex}
-                    onClick={() => setHeatIndex(index)}
-                  >
-                    <span className="heat-number">0{index + 1}</span>
-                    <span>{stage.label}</span>
-                  </button>
-                ))}
+        <div className="guided-stage-sticky">
+          <div className="chapter-split-cooling">
+            <div className="cooling-control-pane">
+              <div className="chapter-copy-block">
+                <p className="chapter-index">04 · Sistemas de Refrigeração</p>
+                <h2 id="chapter-04-title">{coolingStep.title}</h2>
+                <p className="chapter-lead">{coolingStep.lead}</p>
+                <p className="chapter-body">{coolingStep.body}</p>
               </div>
-              <p className="heat-description" role="status">
-                {HEAT_PATH[heatIndex].description}
-              </p>
-              <p className="visual-note">Exemplo conceitual com torre; não é medida real.</p>
-            </div>
-          </div>
 
-          <div className="cooling-video-pane">
-            <CinematicVideo
-              src="/media/server-to-fans.mp4"
-              variant="server-to-fans"
-              ariaLabel="Fluxo térmico dos servidores aos ventiladores e sistema de resfriamento"
-              caption="Video 03 · Dos servidores aos ventiladores — o gerenciamento térmico retira calor das salas."
-              className="stage-video-panel"
-              scrollScale={video3Scale}
-            />
+              <div className="heat-explorer" aria-label="Explore as etapas de retirada de calor">
+                <p className="visual-label">Etapas térmicas · Exemplo com torre</p>
+                <div className="heat-options" role="group" aria-label="Etapas da retirada de calor">
+                  {HEAT_PATH.map((stage, index) => (
+                    <button
+                      key={stage.label}
+                      type="button"
+                      className={index === heatIndex ? 'heat-option is-active' : 'heat-option'}
+                      aria-pressed={index === heatIndex}
+                      onClick={() => setHeatIndex(index)}
+                    >
+                      <span className="heat-number">0{index + 1}</span>
+                      <span>{stage.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="heat-description" role="status">
+                  {HEAT_PATH[heatIndex].description}
+                </p>
+                <p className="visual-note">Exemplo conceitual com torre; não é medida real.</p>
+              </div>
+            </div>
+
+            <div className="cooling-video-pane">
+              <CinematicVideo
+                src="/assets/aistudio/server-to-fans_8e4787e7.mp4"
+                variant="server-to-fans"
+                ariaLabel="Fluxo térmico dos servidores aos ventiladores e sistema de resfriamento"
+                caption="Dos servidores aos ventiladores — o gerenciamento térmico retira calor das salas."
+                className="stage-video-panel"
+                scrollScale={video3Scale}
+                objectPosition="center center"
+                shouldPlay={stage4.shouldPlay}
+                isLocked={stage4.isLocked}
+                isCompleted={stage4.isCompleted}
+                onVideoEnded={() => guided.completeStage('cooling')}
+                onSkip={() => guided.completeStage('cooling')}
+                onReplay={() => guided.replayStage('cooling')}
+                onVideoError={() => guided.markVideoFailed('cooling')}
+              />
+            </div>
           </div>
         </div>
       </section>

@@ -36,16 +36,23 @@ test('navegação principal usa rolagem vertical contínua sem bloqueio por seta
   }
 })
 
-test('vídeos estratégicos e preferência de movimento reduzido são respeitados', async () => {
-  const [journeySource, videoSource, cssSource] = await Promise.all([
+test('vídeos estratégicos, navegação guiada e preferência de movimento reduzido são respeitados', async () => {
+  const [journeySource, videoSource, guidedHookSource, cssSource] = await Promise.all([
     readFile(new URL('../src/components/Journey.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/components/CinematicVideo.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hooks/useGuidedVideoStages.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/styles.css', import.meta.url), 'utf8'),
   ])
 
-  assert.ok(journeySource.includes('/media/chip-to-rack.mp4'))
-  assert.ok(journeySource.includes('/media/datacenter-corridor.mp4'))
-  assert.ok(journeySource.includes('/media/server-to-fans.mp4'))
+  assert.ok(journeySource.includes('/assets/aistudio/chip-to-rack_052ce9ca.mp4'))
+  assert.ok(journeySource.includes('/assets/aistudio/datacenter-corridor_be9f4b54.mp4'))
+  assert.ok(journeySource.includes('/assets/aistudio/server-to-fans_8e4787e7.mp4'))
+  assert.ok(videoSource.includes('preload="none"'))
+  assert.ok(videoSource.includes('IntersectionObserver'))
   assert.ok(videoSource.includes('prefersReducedMotion'))
+  assert.ok(videoSource.includes('onEnded'))
+  assert.ok(videoSource.includes('Pular vídeo'))
+  assert.equal(videoSource.includes('\n            loop\n'), false)
+  assert.ok(guidedHookSource.includes('GUIDED_STAGE_ORDER'))
   assert.ok(cssSource.includes('@media (prefers-reduced-motion: reduce)'))
 })

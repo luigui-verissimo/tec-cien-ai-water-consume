@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { prefersReducedMotion } from '../scene/detectWebGL'
 
 export type VideoVariant = 'chip-to-rack' | 'datacenter-corridor' | 'server-to-fans'
@@ -10,31 +10,31 @@ type CinematicVideoProps = {
   caption: string
   className?: string
   scrollScale?: number
+  objectPosition?: string
+  shouldPlay?: boolean
+  isLocked?: boolean
+  isCompleted?: boolean
+  onVideoEnded?: () => void
+  onSkip?: () => void
+  onReplay?: () => void
+  onVideoError?: () => void
 }
 
-function useMediaAvailable(src: string): boolean {
-  const [available, setAvailable] = useState(false)
+let activeVideoElement: HTMLVideoElement | null = null
 
-  useEffect(() => {
-    let cancelled = false
-    if (typeof fetch !== 'function') return
+function pauseOtherVideos(current: HTMLVideoElement) {
+  if (activeVideoElement && activeVideoElement !== current && !activeVideoElement.paused) {
+    activeVideoElement.pause()
+  }
+  activeVideoElement = current
+}
 
-    fetch(src, { method: 'HEAD' })
-      .then(response => {
-        if (cancelled) return
-        const contentType = response.headers.get('content-type') || ''
-        setAvailable(response.ok && contentType.startsWith('video/'))
-      })
-      .catch(() => {
-        if (!cancelled) setAvailable(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [src])
-
-  return available
+function formatSeconds(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
+  const rounded = Math.floor(seconds)
+  const mins = Math.floor(rounded / 60)
+  const secs = rounded % 60
+  return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
 function SchematicBackdrop({ variant }: { variant: VideoVariant }) {
@@ -143,64 +143,321 @@ export default function CinematicVideo({
   caption,
   className = '',
   scrollScale = 1,
+  objectPosition = 'center center',
+  shouldPlay = false,
+  isLocked = false,
+  isCompleted = false,
+  onVideoEnded,
+  onSkip,
+  onReplay,
+  onVideoError,
 }: CinematicVideoProps) {
-  const containerRef = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const mediaAvailable = useMediaAvailable(src)
+  const savedTimeRef = useRef<number>(0)
+
+  const [shouldLoadSource, setShouldLoadSource] = useState(false)
   const [playbackFailed, setPlaybackFailed] = useState(false)
-  const reducedMotion = prefersReducedMotion()
-  const shouldShowVideo = mediaAvailable && !playbackFailed
+  const [reducedMotion, setReducedMotion] = useState(() => prefersReducedMotion())
+  const [manualPlayRequested, setManualPlayRequested] = useState(false)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [hasEnded, setHasEnded] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
 
   useEffect(() => {
-    const container = containerRef.current
-    const video = videoRef.current
-    if (!container || !video || !shouldShowVideo) return
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => {
+      setReducedMotion(mediaQuery.matches)
+      if (mediaQuery.matches && videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause()
+        setIsPlaying(false)
+      }
+    }
+    mediaQuery.addEventListener('change', onChange)
+    return () => mediaQuery.removeEventListener('change', onChange)
+  }, [])
 
-    if (reducedMotion) {
-      video.pause()
+  // Attach source ahead of entering viewport (or immediately when guided stage activates).
+  useEffect(() => {
+    if (shouldPlay && !shouldLoadSource) {
+      setShouldLoadSource(true)
       return
     }
+    const container = containerRef.current
+    if (!container || shouldLoadSource) return
 
     if (typeof IntersectionObserver === 'undefined') {
-      video.play().catch(() => {})
+      setShouldLoadSource(true)
       return
     }
 
-    const observer = new IntersectionObserver(
+    const preloadObserver = new IntersectionObserver(
       entries => {
-        const visible = entries[0]?.isIntersecting ?? false
-        if (visible) {
-          video.play().catch(() => {})
-        } else {
-          video.pause()
+        if (entries[0]?.isIntersecting) {
+          setShouldLoadSource(true)
+          preloadObserver.disconnect()
         }
       },
-      { threshold: 0.15 },
+      { rootMargin: '600px 0px', threshold: 0 },
     )
 
-    observer.observe(container)
-    return () => observer.disconnect()
-  }, [shouldShowVideo, reducedMotion])
+    preloadObserver.observe(container)
+    return () => preloadObserver.disconnect()
+  }, [shouldLoadSource, shouldPlay])
+
+  // Ensure muted/playsInline attributes and preload="auto" once source is attached.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || !shouldLoadSource) return
+    video.defaultMuted = true
+    video.muted = true
+    video.playsInline = true
+    video.preload = reducedMotion && !manualPlayRequested ? 'metadata' : 'auto'
+  }, [shouldLoadSource, reducedMotion, manualPlayRequested])
+
+  const attemptPlay = useCallback(() => {
+    const video = videoRef.current
+    if (!video || !shouldLoadSource || playbackFailed) return
+    if (typeof document !== 'undefined' && document.hidden) return
+
+    video.defaultMuted = true
+    video.muted = true
+    video.playsInline = true
+
+    if (savedTimeRef.current > 0 && video.currentTime === 0 && savedTimeRef.current < (video.duration || Infinity)) {
+      try {
+        video.currentTime = savedTimeRef.current
+      } catch {
+        // Ignore seek errors before metadata finishes loading.
+      }
+    }
+
+    pauseOtherVideos(video)
+    if (video.paused) {
+      const playPromise = video.play()
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          setIsPlaying(false)
+        })
+      }
+    }
+  }, [shouldLoadSource, playbackFailed])
+
+  // Synchronize actual video playback with guided stage state & tab visibility.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || !shouldLoadSource || playbackFailed) return
+
+    const activePlayDesired = (shouldPlay && !reducedMotion) || manualPlayRequested
+
+    if (activePlayDesired) {
+      if (hasEnded && shouldPlay) {
+        // Explicit replay resets to 0 and clears ended marker.
+        setHasEnded(false)
+        savedTimeRef.current = 0
+        setCurrentTime(0)
+        try {
+          video.currentTime = 0
+        } catch {
+          // Ignore seek errors before metadata is loaded.
+        }
+      }
+      attemptPlay()
+    } else {
+      if (!video.paused) {
+        savedTimeRef.current = video.currentTime
+        video.pause()
+      }
+      if (activeVideoElement === video) activeVideoElement = null
+      setIsPlaying(false)
+    }
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (!video.paused) {
+          savedTimeRef.current = video.currentTime
+          video.pause()
+        }
+        setIsPlaying(false)
+      } else if ((shouldPlay && !reducedMotion) || manualPlayRequested) {
+        attemptPlay()
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [shouldPlay, shouldLoadSource, playbackFailed, reducedMotion, manualPlayRequested, hasEnded, attemptPlay])
+
+  // Smoothly update playback progress bar while the MP4 is playing.
+  useEffect(() => {
+    if (!isPlaying) return
+    let rafId = 0
+
+    const tick = () => {
+      const video = videoRef.current
+      if (video) {
+        const nextTime = video.currentTime
+        savedTimeRef.current = nextTime
+        setCurrentTime(nextTime)
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          setDuration(video.duration)
+        }
+      }
+      rafId = window.requestAnimationFrame(tick)
+    }
+
+    rafId = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [isPlaying])
+
+  const handleReplayClick = () => {
+    const video = videoRef.current
+    setHasEnded(false)
+    savedTimeRef.current = 0
+    setCurrentTime(0)
+    if (video) {
+      try {
+        video.currentTime = 0
+      } catch {
+        // Ignore before metadata loads.
+      }
+    }
+    if (reducedMotion) {
+      setManualPlayRequested(true)
+      setShouldLoadSource(true)
+    } else {
+      onReplay?.()
+      attemptPlay()
+    }
+  }
+
+  const handleSkipClick = () => {
+    const video = videoRef.current
+    if (video && !video.paused) {
+      savedTimeRef.current = video.currentTime
+      video.pause()
+    }
+    setManualPlayRequested(false)
+    setIsPlaying(false)
+    onSkip?.()
+  }
+
+  const progressRatio =
+    hasEnded
+      ? 1
+      : duration > 0
+        ? Math.min(Math.max(currentTime / duration, 0), 1)
+        : 0
+
+  const effectiveScale = reducedMotion ? 1 : scrollScale
 
   return (
     <figure className={`cinematic-media ${className}`} ref={containerRef} aria-label={ariaLabel}>
-      <div className="cinematic-media-frame" style={{ transform: `scale(${scrollScale.toFixed(3)})` }}>
-        {shouldShowVideo ? (
+      <div className="cinematic-media-frame">
+        {!playbackFailed ? (
           <video
             ref={videoRef}
             className="cinematic-video"
-            src={src}
+            src={shouldLoadSource ? src : undefined}
             muted
-            loop
             playsInline
-            preload="metadata"
-            onError={() => setPlaybackFailed(true)}
+            preload="none"
+            style={{
+              objectPosition,
+              transform: `scale(${effectiveScale.toFixed(3)})`,
+            }}
+            onLoadedMetadata={event => {
+              const v = event.currentTarget
+              if (Number.isFinite(v.duration) && v.duration > 0) {
+                setDuration(v.duration)
+              }
+            }}
+            onCanPlay={() => {
+              if ((shouldPlay && !reducedMotion) || manualPlayRequested) {
+                attemptPlay()
+              }
+            }}
+            onPlay={() => setIsPlaying(true)}
+            onPause={() => setIsPlaying(false)}
+            onTimeUpdate={event => {
+              const v = event.currentTarget
+              savedTimeRef.current = v.currentTime
+              setCurrentTime(v.currentTime)
+              if (Number.isFinite(v.duration) && v.duration > 0) {
+                setDuration(v.duration)
+              }
+            }}
+            onEnded={() => {
+              setIsPlaying(false)
+              setHasEnded(true)
+              setManualPlayRequested(false)
+              if (duration > 0) setCurrentTime(duration)
+              if (activeVideoElement === videoRef.current) activeVideoElement = null
+              onVideoEnded?.()
+            }}
+            onError={() => {
+              if (!shouldLoadSource) return
+              setPlaybackFailed(true)
+              setIsPlaying(false)
+              onVideoError?.()
+            }}
           />
         ) : (
           <SchematicBackdrop variant={variant} />
         )}
         <div className="cinematic-media-scrim" aria-hidden="true" />
       </div>
+
+      <div className="cinematic-guided-bar">
+        <div
+          className="cinematic-progress-track"
+          role="progressbar"
+          aria-label={`Progresso do vídeo: ${caption}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progressRatio * 100)}
+        >
+          <div
+            className="cinematic-progress-fill"
+            style={{ transform: `scaleX(${progressRatio})` }}
+          />
+        </div>
+
+        <div className="cinematic-guided-controls">
+          <span className="cinematic-guided-status" aria-live="polite">
+            {playbackFailed
+              ? 'Vídeo indisponível · Navegação liberada'
+              : reducedMotion && !isPlaying
+                ? 'Movimento reduzido ativo · Navegação livre'
+                : hasEnded
+                  ? 'Vídeo concluído · Role para continuar ↓'
+                  : isCompleted && !isPlaying
+                    ? 'Etapa liberada · Role para continuar ↓'
+                    : isPlaying || isLocked
+                      ? `Reproduzindo · ${formatSeconds(currentTime)} / ${formatSeconds(duration || 10)}`
+                      : 'Aguardando reprodução da etapa'}
+          </span>
+
+          <div className="cinematic-guided-actions">
+            {isLocked && !playbackFailed && (
+              <button type="button" className="guided-skip-button" onClick={handleSkipClick}>
+                Pular vídeo <span aria-hidden="true">→</span>
+              </button>
+            )}
+            {(hasEnded || isCompleted || (reducedMotion && !isPlaying)) && !playbackFailed && !isLocked && (
+              <button type="button" className="guided-replay-button" onClick={handleReplayClick}>
+                <span aria-hidden="true">↺ </span>
+                {reducedMotion ? 'Reproduzir vídeo' : 'Ver novamente'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
       <figcaption className="cinematic-media-caption">{caption}</figcaption>
     </figure>
   )
