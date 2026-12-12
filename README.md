@@ -1,6 +1,17 @@
-# A água por trás da IA
+# A água por trás da IA — TEC//CIEN
 
-Plataforma educativa para a feira Tec//Cien da ETEC André Bogasian, em dezembro de 2026.
+Experiência educativa interativa sobre a infraestrutura física da inteligência artificial e a relação entre refrigeração de data centers, energia e água, para a feira Tec//Cien da ETEC André Bogasian.
+
+## Experiência narrativa
+
+O site conduz o visitante em rolagem vertical contínua da pergunta de abertura (`Interação`) por seis capítulos visuais conectados:
+
+1. **01 — O Processamento** (`#processamento`)
+2. **02 — A Infraestrutura** (`#infraestrutura`, com cena 3D sob demanda em Three.js e fallback `.rack-scene`)
+3. **03 — Energia e Calor** (`#energia-calor`)
+4. **04 — Sistemas de Refrigeração** (`#refrigeracao`, com explorador térmico conceitual)
+5. **05 — Consumo Direto e Indireto de Água** (`#pegada-hidrica`)
+6. **06 — Impacto Ambiental e Resposta Final** (`#impacto`)
 
 ## Desenvolvimento local
 
@@ -11,17 +22,9 @@ npm install
 npm run dev
 ```
 
-Abra a URL indicada pelo Vite. Para validar a versão de produção:
+Para validar os testes automatizados e o build de produção:
 
 ```powershell
+npm test
 npm run build
-npm run preview
 ```
-
-## Estado do projeto
-
-Esta é a base técnica e a abertura inicial da experiência. Os textos atuais não apresentam valores de consumo de água. Mapas, simulações, calculadora, fontes científicas e modo offline serão desenvolvidos e validados nas próximas sprints. Consulte `PROJECT-INSTRUCTIONS.md` para o escopo e os critérios científicos.
-
-## Publicação
-
-No Vercel, importe o repositório GitHub. O framework é Vite, o comando de build é `npm run build` e o diretório de saída é `dist`.
